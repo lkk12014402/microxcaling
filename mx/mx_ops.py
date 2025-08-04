@@ -187,6 +187,9 @@ def _quantize_mx(
     if elem_format == None:
         return A
 
+    if round == 'dither_scale':
+        assert custom_cuda == False
+
     assert(scale_bits > 0)
 
     # Make sure axes is a list of non-negative numbers
@@ -282,14 +285,31 @@ def _quantize_mx(
         shared_exp[shared_exp > scale_emax] = float("NaN")
         shared_exp[shared_exp < -scale_emax] = -scale_emax
 
-        A = A / (2**shared_exp)
-
+        # A = A / (2**shared_exp)
+        """
         A = _quantize_elemwise_core(
                 A, mbits, ebits, max_norm, round=round,
                 allow_denorm=True, saturate_normals=True,
                 custom_cuda=custom_cuda)
+        """
+        if round == 'dither_scale':
+            # 2025-04-22: Amazon addition.
+            # Stochastic rounding without clipping
+            A = 3 * A / (2**(shared_exp + 2))
+            A = _quantize_elemwise_core(
+                A, mbits, ebits, max_norm, round='dither',
+                allow_denorm=True, saturate_normals=True,
+                custom_cuda=custom_cuda)
+            A = A * (2**(shared_exp + 2)) / 3
+            # End of Amazon addition.
+        else:
+            A = A / (2**shared_exp)
+            A = _quantize_elemwise_core(
+                A, mbits, ebits, max_norm, round=round,
+                allow_denorm=True, saturate_normals=True,
+                custom_cuda=custom_cuda)
 
-        A = A * (2**shared_exp)
+            A = A * (2**shared_exp)
 
     # Undo tile reshaping
     if block_size:
